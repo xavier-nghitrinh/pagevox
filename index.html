@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>PageVox</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 2px; }
+    .chunk-active {
+      background: linear-gradient(135deg, #1e3a5f 0%, #1a3050 100%);
+      border-left: 3px solid #3b82f6;
+      border-radius: 6px;
+      padding: 12px 16px;
+      font-size: 1.15rem;
+      line-height: 1.85;
+      color: #e2e8f0;
+    }
+    .chunk-inactive { color: #6b7280; font-size: 0.95rem; line-height: 1.7; padding: 6px 16px; transition: color 0.3s; }
+    #slide-track { position: relative; background: rgba(255,255,255,0.1); border-radius: 50px; height: 56px; overflow: hidden; }
+    #slide-thumb { position: absolute; left: 4px; top: 4px; width: 48px; height: 48px; border-radius: 50%; background: white; display: flex; align-items: center; justify-content: center; cursor: grab; user-select: none; touch-action: none; }
+    input[type=range] { accent-color: #3b82f6; }
+    #reader-scroll { scroll-behavior: smooth; }
+    html, body { overscroll-behavior: none; }
+    #progress-bar { transition: width 0.5s ease; }
+  </style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-sans antialiased">
+
+<!-- ══════════════════════════════════════════
+     HOME SCREEN
+══════════════════════════════════════════ -->
+<div id="home-screen" class="flex flex-col min-h-screen max-w-xl mx-auto px-4 py-6">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-8">
+    <div>
+      <h1 class="text-3xl font-bold tracking-tight">📖 PageVox</h1>
+      <p id="txt-tagline" class="text-gray-400 text-sm mt-1"></p>
+    </div>
+    <button id="btn-lang-toggle"
+      class="text-xs font-semibold bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg px-3 py-1.5 transition">
+      EN
+    </button>
+  </div>
+
+  <!-- Drop zone -->
+  <label for="file-uploader" id="dropzone"
+    class="flex flex-col items-center justify-center border-2 border-dashed border-blue-600 rounded-2xl p-10 cursor-pointer hover:bg-blue-950/30 transition active:scale-95">
+    <span class="text-5xl mb-3">📂</span>
+    <span id="txt-dropzone-main" class="text-blue-400 font-semibold text-lg text-center"></span>
+    <span class="text-gray-500 text-sm mt-1">EPUB · PDF · TXT</span>
+  </label>
+  <input type="file" id="file-uploader" accept=".epub,.pdf,.txt" class="hidden" />
+
+  <!-- Paste link button -->
+  <button id="btn-paste-link"
+    class="mt-3 flex items-center justify-center gap-2 w-full bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-2xl py-3 text-sm text-gray-300 transition active:scale-95">
+    <span class="text-lg">📋</span>
+    <span id="txt-paste-btn"></span>
+  </button>
+
+  <!-- Kindle note -->
+  <div class="mt-4 bg-yellow-900/30 border border-yellow-700/50 rounded-xl p-3 text-yellow-300 text-xs leading-relaxed">
+    <span id="txt-kindle-note"></span>
+  </div>
+
+  <!-- Library -->
+  <div class="mt-8">
+    <h2 id="txt-library-title" class="text-lg font-semibold text-gray-300 mb-3"></h2>
+    <div id="recent-books-list" class="space-y-3">
+      <p id="no-recent" class="text-gray-600 text-sm text-center py-4"></p>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     LOADING SCREEN
+══════════════════════════════════════════ -->
+<div id="loading-screen" class="hidden fixed inset-0 bg-gray-950 flex flex-col items-center justify-center z-40">
+  <div class="text-5xl mb-4 animate-bounce">⚙️</div>
+  <p id="txt-loading-title" class="text-gray-300 text-lg font-medium"></p>
+  <p id="loading-detail" class="text-gray-500 text-sm mt-2"></p>
+  <div class="mt-6 w-48 bg-gray-800 rounded-full h-2">
+    <div id="loading-bar" class="bg-blue-500 h-2 rounded-full transition-all duration-300" style="width:0%"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     RESUME MODAL
+══════════════════════════════════════════ -->
+<div id="resume-modal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 px-6">
+  <div class="bg-gray-900 border border-gray-700 rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+    <h2 id="txt-resume-title" class="text-lg font-bold text-gray-100 mb-2"></h2>
+    <p id="txt-resume-found" class="text-gray-400 text-sm mb-1"></p>
+    <p id="resume-book-name" class="text-blue-400 font-semibold mb-4 truncate"></p>
+    <p id="txt-resume-warn" class="text-yellow-400 text-xs mb-5"></p>
+    <div class="flex gap-3">
+      <button id="btn-start-over" class="flex-1 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-xl py-2.5 text-sm font-medium transition"></button>
+      <button id="btn-resume" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white rounded-xl py-2.5 text-sm font-semibold transition"></button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     READER SCREEN
+══════════════════════════════════════════ -->
+<div id="reader-screen" class="hidden flex flex-col h-screen max-w-xl mx-auto">
+
+  <!-- Top bar -->
+  <div class="flex items-center gap-3 px-4 pt-4 pb-2 shrink-0">
+    <button id="btn-back" class="text-gray-400 hover:text-white text-xl p-1">←</button>
+    <div class="flex-1 min-w-0">
+      <p id="reader-title" class="text-gray-200 font-semibold text-sm truncate"></p>
+      <p id="reader-progress-text" class="text-gray-500 text-xs"></p>
+    </div>
+  </div>
+
+  <!-- Progress bar -->
+  <div class="px-4 pb-2 shrink-0">
+    <div class="bg-gray-800 rounded-full h-1.5 overflow-hidden">
+      <div id="progress-bar" class="bg-blue-500 h-1.5 rounded-full" style="width:0%"></div>
+    </div>
+  </div>
+
+  <!-- Paragraphs -->
+  <div id="reader-scroll" class="flex-1 overflow-y-auto px-2 pb-32 space-y-2" style="scroll-padding-bottom: 140px;"></div>
+
+  <!-- Floating controls -->
+  <div class="fixed bottom-0 left-0 right-0 flex justify-center">
+    <div class="w-full max-w-xl bg-gray-900/95 backdrop-blur border-t border-gray-800 px-4 py-3">
+      <div class="flex items-center justify-between">
+        <button id="btn-backward" class="flex flex-col items-center gap-0.5 text-gray-300 hover:text-white active:scale-90 transition p-2 rounded-xl hover:bg-gray-800">
+          <span class="text-2xl">⏮</span>
+          <span id="txt-btn-prev" class="text-[10px]"></span>
+        </button>
+        <button id="btn-play-pause" class="flex flex-col items-center gap-0.5 bg-blue-600 hover:bg-blue-500 text-white active:scale-90 transition p-3 rounded-2xl shadow-lg">
+          <span id="play-icon" class="text-3xl">▶</span>
+        </button>
+        <button id="btn-forward" class="flex flex-col items-center gap-0.5 text-gray-300 hover:text-white active:scale-90 transition p-2 rounded-xl hover:bg-gray-800">
+          <span class="text-2xl">⏭</span>
+          <span id="txt-btn-next" class="text-[10px]"></span>
+        </button>
+        <button id="btn-fake-lock" class="flex flex-col items-center gap-0.5 text-gray-300 hover:text-white active:scale-90 transition p-2 rounded-xl hover:bg-gray-800">
+          <span class="text-2xl">🔒</span>
+          <span id="txt-btn-lock" class="text-[10px]"></span>
+        </button>
+        <button id="btn-settings" class="flex flex-col items-center gap-0.5 text-gray-300 hover:text-white active:scale-90 transition p-2 rounded-xl hover:bg-gray-800">
+          <span class="text-2xl">⚙️</span>
+          <span id="txt-btn-settings" class="text-[10px]"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     SETTINGS MODAL
+══════════════════════════════════════════ -->
+<div id="settings-modal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-t-3xl p-6 w-full max-w-xl shadow-2xl">
+    <div class="flex items-center justify-between mb-5">
+      <h2 id="txt-settings-title" class="text-lg font-bold"></h2>
+      <button id="btn-close-settings" class="text-gray-400 hover:text-white text-2xl leading-none">×</button>
+    </div>
+    <div class="mb-5">
+      <label id="txt-voice-label" class="text-sm text-gray-400 mb-1.5 block"></label>
+      <select id="voice-select" class="w-full bg-gray-800 border border-gray-700 rounded-xl px-3 py-2.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500"></select>
+    </div>
+    <div class="mb-5">
+      <label class="text-sm text-gray-400 mb-1.5 flex justify-between">
+        <span id="txt-rate-label"></span>
+        <span id="rate-display" class="text-blue-400 font-mono">1.0×</span>
+      </label>
+      <input type="range" id="rate-slider" min="0.5" max="2.5" step="0.1" value="1.0" class="w-full h-2 rounded-lg" />
+      <div class="flex justify-between text-xs text-gray-600 mt-1"><span>0.5×</span><span>2.5×</span></div>
+    </div>
+    <div class="mb-6">
+      <label class="text-sm text-gray-400 mb-1.5 flex justify-between">
+        <span id="txt-pitch-label"></span>
+        <span id="pitch-display" class="text-blue-400 font-mono">1.0</span>
+      </label>
+      <input type="range" id="pitch-slider" min="0.5" max="1.5" step="0.1" value="1.0" class="w-full h-2 rounded-lg" />
+      <div class="flex justify-between text-xs text-gray-600 mt-1"><span>0.5</span><span>1.5</span></div>
+    </div>
+    <button id="btn-apply-settings" class="w-full bg-blue-600 hover:bg-blue-500 text-white rounded-xl py-3 font-semibold transition"></button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     FAKE LOCK OVERLAY
+══════════════════════════════════════════ -->
+<div id="fake-lock" class="hidden fixed inset-0 bg-black z-[100] flex flex-col items-center justify-between py-16 select-none">
+  <div class="text-center">
+    <div id="lock-time" class="text-6xl font-thin text-gray-200 tracking-tight"></div>
+    <div id="lock-date" class="text-gray-600 text-sm mt-2"></div>
+  </div>
+  <div class="text-center px-8">
+    <p id="txt-lock-nowplaying" class="text-gray-800 text-xs uppercase tracking-widest mb-1"></p>
+    <p id="lock-book-name" class="text-gray-700 text-sm truncate max-w-xs"></p>
+  </div>
+  <div class="w-full max-w-xs px-8">
+    <p id="txt-lock-slide" class="text-center text-gray-700 text-xs mb-3 tracking-wide"></p>
+    <div id="slide-track" class="w-full">
+      <div id="slide-thumb" class="text-gray-900 font-bold text-lg">›</div>
+      <div class="absolute inset-0 flex items-center justify-end pr-5 pointer-events-none">
+        <span class="text-gray-600 text-sm">🔓</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     SCRIPT
+══════════════════════════════════════════ -->
+<script>
+// ─────────────────────────────────────────
+// i18n
+// ─────────────────────────────────────────
+const STRINGS = {
+  vi: {
+    tagline:           'Nghe sách mọi lúc, mọi nơi',
+    dropzoneMain:      'Chọn hoặc thả file vào đây',
+    pasteBtn:          'Dán link để tải sách',
+    kindleNote:        '⚠️ <strong>Lưu ý Kindle:</strong> Để ứng dụng chạy mượt mà và tiết kiệm pin nhất, vui lòng chuyển đổi các file Kindle (.mobi, .azw3) sang <strong>.epub</strong> bằng Calibre trước khi sử dụng.',
+    libraryTitle:      '📚 Thư viện',
+    noRecent:          'Chưa có sách nào được lưu.',
+    loadingTitle:      'Đang xử lý...',
+    readingFile:       'Đang đọc file...',
+    downloading:       'Đang tải về...',
+    resumeTitle:       '📌 Tiến trình đã lưu',
+    resumeFound:       'Chúng tôi tìm thấy tiến trình đọc cho:',
+    resumeWarn:        '⚠️ Chọn "Bắt đầu lại" sẽ xóa tiến trình đã lưu.',
+    startOver:         'Bắt đầu lại',
+    continueReading:   'Tiếp tục đọc ▶',
+    btnPrev:           'Trước',
+    btnNext:           'Sau',
+    btnLock:           'Khóa',
+    btnSettings:       'Cài đặt',
+    settingsTitle:     '⚙️ Cài đặt TTS',
+    voiceLabel:        '🎙️ Giọng đọc',
+    rateLabel:         '⚡ Tốc độ đọc',
+    pitchLabel:        '🎵 Cao độ',
+    apply:             'Áp dụng',
+    lockNowPlaying:    'Đang nghe',
+    lockSlide:         'Trượt để mở khóa →',
+    progressText:      function(cur, tot, pct) { return 'Đoạn ' + cur + ' trên ' + tot + ' — ' + pct + '%'; },
+    btnReopen:         'Mở lại',
+    btnDelete:         '🗑️',
+    noChunksStored:    'Nội dung sách không còn trong bộ nhớ.\nVui lòng tải lại file.',
+    chunksQuota:       'Bộ nhớ đầy, không lưu được nội dung sách.',
+    finishedBook:      '🎉 Chúc mừng! Bạn đã nghe xong cuốn sách này.',
+    unsupportedFmt:    function(ext) { return 'Định dạng ".' + ext + '" không được hỗ trợ.\nVui lòng chọn EPUB, PDF hoặc TXT.'; },
+    fileError:         'Lỗi xử lý file:\n',
+    extractFail:       'Không thể trích xuất văn bản từ file này.',
+    epubOpfFail:       'Không tìm được file OPF trong EPUB.',
+    txtReadFail:       'Không đọc được file TXT.',
+    invalidUrl:        'Nội dung clipboard không phải URL hợp lệ.',
+    clipboardDenied:   'Không được phép đọc clipboard.\nVui lòng dán URL thủ công.',
+    pastePrompt:       'Dán URL sách vào đây:',
+    downloadError:     'Không thể tải file (lỗi CORS hoặc kết nối):\n',
+    paragraphOf:       function(cur, tot) { return 'Đoạn ' + cur + '/' + tot; },
+    noVoice:           'Không có giọng đọc',
+    pdfPage:           function(i, n) { return 'Trang ' + i + ' / ' + n; },
+    pdfReading:        'Đang đọc PDF...',
+    epubDecompressing: 'Đang giải nén EPUB...',
+    uploadToReopen:    'Tải lại file để mở',
+  },
+  en: {
+    tagline:           'Listen to books anywhere, anytime',
+    dropzoneMain:      'Choose or drop a file here',
+    pasteBtn:          'Paste link to download book',
+    kindleNote:        '⚠️ <strong>Kindle note:</strong> For best performance and battery life, please convert Kindle files (.mobi, .azw3) to <strong>.epub</strong> using Calibre before uploading.',
+    libraryTitle:      '📚 Library',
+    noRecent:          'No books saved yet.',
+    loadingTitle:      'Processing...',
+    readingFile:       'Reading file...',
+    downloading:       'Downloading...',
+    resumeTitle:       '📌 Saved Progress',
+    resumeFound:       'We found your reading progress for:',
+    resumeWarn:        '⚠️ Choosing "Start Over" will erase your saved progress.',
+    startOver:         'Start Over',
+    continueReading:   'Continue ▶',
+    btnPrev:           'Prev',
+    btnNext:           'Next',
+    btnLock:           'Lock',
+    btnSettings:       'Settings',
+    settingsTitle:     '⚙️ TTS Settings',
+    voiceLabel:        '🎙️ Voice',
+    rateLabel:         '⚡ Reading Speed',
+    pitchLabel:        '🎵 Pitch',
+    apply:             'Apply',
+    lockNowPlaying:    'Now playing',
+    lockSlide:         'Slide to unlock →',
+    progressText:      function(cur, tot, pct) { return 'Paragraph ' + cur + ' of ' + tot + ' — ' + pct + '%'; },
+    btnReopen:         'Open',
+    btnDelete:         '🗑️',
+    noChunksStored:    'Book content is no longer in storage.\nPlease re-upload the file.',
+    chunksQuota:       'Storage full — could not cache book content.',
+    finishedBook:      '🎉 Congratulations! You have finished this book.',
+    unsupportedFmt:    function(ext) { return 'Format ".' + ext + '" is not supported.\nPlease choose EPUB, PDF or TXT.'; },
+    fileError:         'File error:\n',
+    extractFail:       'Could not extract text from this file.',
+    epubOpfFail:       'Could not find OPF file inside EPUB.',
+    txtReadFail:       'Could not read TXT file.',
+    invalidUrl:        'Clipboard content is not a valid URL.',
+    clipboardDenied:   'Clipboard access denied.\nPlease paste the URL manually.',
+    pastePrompt:       'Paste book URL here:',
+    downloadError:     'Could not download file (CORS or network error):\n',
+    paragraphOf:       function(cur, tot) { return cur + '/' + tot; },
+    noVoice:           'No voices available',
+    pdfPage:           function(i, n) { return 'Page ' + i + ' / ' + n; },
+    pdfReading:        'Reading PDF...',
+    epubDecompressing: 'Decompressing EPUB...',
+    uploadToReopen:    'Re-upload file to open',
+  }
+};
+
+let currentLang = localStorage.getItem('pagevox_lang') || 'vi';
+function t(key) { return STRINGS[currentLang][key]; }
+
+function applyLang() {
+  document.documentElement.lang = currentLang;
+  document.getElementById('btn-lang-toggle').textContent = currentLang === 'vi' ? 'EN' : 'VI';
+  document.getElementById('txt-tagline').textContent          = t('tagline');
+  document.getElementById('txt-dropzone-main').textContent    = t('dropzoneMain');
+  document.getElementById('txt-paste-btn').textContent        = t('pasteBtn');
+  document.getElementById('txt-kindle-note').innerHTML        = t('kindleNote');
+  document.getElementById('txt-library-title').textContent    = t('libraryTitle');
+  document.getElementById('no-recent').textContent            = t('noRecent');
+  document.getElementById('txt-loading-title').textContent    = t('loadingTitle');
+  document.getElementById('txt-resume-title').textContent     = t('resumeTitle');
+  document.getElementById('txt-resume-found').textContent     = t('resumeFound');
+  document.getElementById('txt-resume-warn').textContent      = t('resumeWarn');
+  document.getElementById('btn-start-over').textContent       = t('startOver');
+  document.getElementById('btn-resume').textContent           = t('continueReading');
+  document.getElementById('txt-btn-prev').textContent         = t('btnPrev');
+  document.getElementById('txt-btn-next').textContent         = t('btnNext');
+  document.getElementById('txt-btn-lock').textContent         = t('btnLock');
+  document.getElementById('txt-btn-settings').textContent     = t('btnSettings');
+  document.getElementById('txt-settings-title').textContent   = t('settingsTitle');
+  document.getElementById('txt-voice-label').textContent      = t('voiceLabel');
+  document.getElementById('txt-rate-label').textContent       = t('rateLabel');
+  document.getElementById('txt-pitch-label').textContent      = t('pitchLabel');
+  document.getElementById('btn-apply-settings').textContent   = t('apply');
+  document.getElementById('txt-lock-nowplaying').textContent  = t('lockNowPlaying');
+  document.getElementById('txt-lock-slide').textContent       = t('lockSlide');
+  updateProgressUI();
+  renderRecentBooks();
+}
+
+document.getElementById('btn-lang-toggle').addEventListener('click', function() {
+  currentLang = currentLang === 'vi' ? 'en' : 'vi';
+  localStorage.setItem('pagevox_lang', currentLang);
+  applyLang();
+});
+
+// ─────────────────────────────────────────
+// pdf.js worker
+// ─────────────────────────────────────────
+if (typeof pdfjsLib !== 'undefined') {
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+
+// ─────────────────────────────────────────
+// State
+// ─────────────────────────────────────────
+var chunks = [];
+var currentChunkIndex = 0;
+var totalChunks = 0;
+var isPlaying = false;
+var currentUtterance = null;
+var wakeLock = null;
+var currentFile = null;
+var pendingFile = null;
+var voices = [];
+var settings = { lang: '', voiceURI: '', rate: 1.0, pitch: 1.0 };
+var lockClockInterval = null;
+
+function $(id) { return document.getElementById(id); }
+
+// ─────────────────────────────────────────
+// LocalStorage keys
+// ─────────────────────────────────────────
+function progressKey(file) { return 'pagevox_progress_' + file.name + '_' + file.size; }
+function chunksKey(file)   { return 'pagevox_chunks_'   + file.name + '_' + file.size; }
+
+function loadProgress(file) {
+  try { var r = localStorage.getItem(progressKey(file)); return r ? JSON.parse(r) : null; }
+  catch(e) { return null; }
+}
+
+function saveProgress(index) {
+  if (!currentFile) return;
+  var data = {
+    fileName: currentFile.name,
+    fileSize: currentFile.size,
+    lastReadTimestamp: Date.now(),
+    currentChunkIndex: index,
+    totalChunks: totalChunks,
+    settings: Object.assign({}, settings)
+  };
+  try { localStorage.setItem(progressKey(currentFile), JSON.stringify(data)); } catch(e) {}
+  renderRecentBooks();
+}
+
+function saveChunksToStorage(chunksArr, file) {
+  try { localStorage.setItem(chunksKey(file), JSON.stringify(chunksArr)); }
+  catch(e) { console.warn(t('chunksQuota'), e); }
+}
+
+function loadStoredChunks(file) {
+  try { var r = localStorage.getItem(chunksKey(file)); return r ? JSON.parse(r) : null; }
+  catch(e) { return null; }
+}
+
+function deleteBook(file) {
+  localStorage.removeItem(progressKey(file));
+  localStorage.removeItem(chunksKey(file));
+  renderRecentBooks();
+}
+
+function resetProgress() {
+  if (currentFile) localStorage.removeItem(progressKey(currentFile));
+  renderRecentBooks();
+}
+
+// ─────────────────────────────────────────
+// Library
+// ─────────────────────────────────────────
+function getAllProgress() {
+  var results = [];
+  for (var i = 0; i < localStorage.length; i++) {
+    var key = localStorage.key(i);
+    if (key && key.indexOf('pagevox_progress_') === 0) {
+      try {
+        var data = JSON.parse(localStorage.getItem(key));
+        if (data) { data.key = key; results.push(data); }
+      } catch(e) {}
+    }
+  }
+  results.sort(function(a, b) { return (b.lastReadTimestamp || 0) - (a.lastReadTimestamp || 0); });
+  return results;
+}
+
+function renderRecentBooks() {
+  var list = $('recent-books-list');
+  var noRecent = $('no-recent');
+  list.querySelectorAll('.recent-card').forEach(function(el) { el.remove(); });
+  var all = getAllProgress();
+  if (all.length === 0) { noRecent.classList.remove('hidden'); return; }
+  noRecent.classList.add('hidden');
+  all.forEach(function(item) {
+    var pct = item.totalChunks > 0 ? Math.floor((item.currentChunkIndex / item.totalChunks) * 100) : 0;
+    var fakeFile = { name: item.fileName, size: item.fileSize || 0 };
+    var hasChunks = !!localStorage.getItem(chunksKey(fakeFile));
+    var card = document.createElement('div');
+    card.className = 'recent-card bg-gray-900 border border-gray-800 rounded-2xl p-4';
+    card.innerHTML =
+      '<div class="flex items-start justify-between gap-2 mb-2">' +
+        '<p class="text-gray-200 font-medium text-sm truncate flex-1">' + escapeHtml(item.fileName || '?') + '</p>' +
+        '<button data-fname="' + escapeAttr(item.fileName) + '" data-fsize="' + escapeAttr(String(item.fileSize || 0)) + '"' +
+          ' class="btn-delete-book text-gray-600 hover:text-red-400 text-xs shrink-0 transition">' + t('btnDelete') + '</button>' +
+      '</div>' +
+      '<div class="flex items-center gap-3 mb-2">' +
+        '<div class="flex-1 bg-gray-800 rounded-full h-1.5 overflow-hidden">' +
+          '<div class="bg-blue-500 h-1.5 rounded-full" style="width:' + pct + '%"></div>' +
+        '</div>' +
+        '<span class="text-xs text-blue-400 font-mono shrink-0">' + pct + '%</span>' +
+      '</div>' +
+      '<div class="flex items-center justify-between">' +
+        '<p class="text-gray-600 text-xs">' + t('paragraphOf')(item.currentChunkIndex, item.totalChunks) + '</p>' +
+        (hasChunks
+          ? '<button data-fname="' + escapeAttr(item.fileName) + '" data-fsize="' + escapeAttr(String(item.fileSize || 0)) + '"' +
+              ' class="btn-reopen-book text-xs bg-blue-700 hover:bg-blue-600 text-white px-3 py-1 rounded-lg transition">' + t('btnReopen') + '</button>'
+          : '<span class="text-gray-700 text-xs italic">' + t('uploadToReopen') + '</span>'
+        ) +
+      '</div>';
+    list.appendChild(card);
+  });
+
+  list.querySelectorAll('.btn-delete-book').forEach(function(btn) {
+    btn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      deleteBook({ name: btn.dataset.fname, size: Number(btn.dataset.fsize) });
+    });
+  });
+  list.querySelectorAll('.btn-reopen-book').forEach(function(btn) {
+    btn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      reopenBook({ name: btn.dataset.fname, size: Number(btn.dataset.fsize) });
+    });
+  });
+}
+
+function reopenBook(fakeFile) {
+  var stored = loadStoredChunks(fakeFile);
+  if (!stored || stored.length === 0) { alert(t('noChunksStored')); return; }
+  var saved = loadProgress(fakeFile);
+  chunks = stored;
+  totalChunks = chunks.length;
+  currentFile = fakeFile;
+  currentChunkIndex = saved ? Math.min(saved.currentChunkIndex, totalChunks - 1) : 0;
+  if (saved && saved.settings) { settings = Object.assign({}, settings, saved.settings); applySettingsToSliders(); }
+  showReaderScreen();
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function escapeAttr(str) { return String(str).replace(/"/g,'&quot;'); }
+
+// ─────────────────────────────────────────
+// File input & drag-drop
+// ─────────────────────────────────────────
+$('file-uploader').addEventListener('change', function(e) {
+  var file = e.target.files[0];
+  if (file) handleFileSelected(file);
+  e.target.value = '';
+});
+
+var dropzone = $('dropzone');
+dropzone.addEventListener('dragover', function(e) { e.preventDefault(); dropzone.classList.add('bg-blue-950/50'); });
+dropzone.addEventListener('dragleave', function() { dropzone.classList.remove('bg-blue-950/50'); });
+dropzone.addEventListener('drop', function(e) {
+  e.preventDefault(); dropzone.classList.remove('bg-blue-950/50');
+  var file = e.dataTransfer.files[0];
+  if (file) handleFileSelected(file);
+});
+
+// ─────────────────────────────────────────
+// Clipboard URL download
+// ─────────────────────────────────────────
+$('btn-paste-link').addEventListener('click', async function() {
+  try {
+    var url = '';
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      try { url = (await navigator.clipboard.readText()).trim(); } catch(e) {}
+    }
+    if (!url) {
+      url = (prompt(t('pastePrompt')) || '').trim();
+    }
+    if (!url) return;
+    if (!isValidHttpUrl(url)) { alert(t('invalidUrl')); return; }
+    var urlPath = new URL(url).pathname.toLowerCase();
+    var ext = urlPath.split('.').pop().replace(/[^a-z]/g, '');
+    if (!['epub','pdf','txt'].includes(ext)) { alert(t('unsupportedFmt')(ext || '?')); return; }
+    showLoading(t('downloading'));
+    setLoadingDetail(url.length > 60 ? url.slice(0, 60) + '…' : url);
+    var res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var blob = await res.blob();
+    var fileName = decodeURIComponent(urlPath.split('/').pop() || ('book.' + ext));
+    var file = new File([blob], fileName, { type: blob.type });
+    hideLoading();
+    handleFileSelected(file);
+  } catch(err) {
+    hideLoading();
+    if (err.name === 'NotAllowedError') alert(t('clipboardDenied'));
+    else alert(t('downloadError') + err.message);
+  }
+});
+
+function isValidHttpUrl(str) {
+  try { var u = new URL(str); return u.protocol === 'https:' || u.protocol === 'http:'; }
+  catch(e) { return false; }
+}
+
+// ─────────────────────────────────────────
+// File selection handler
+// ─────────────────────────────────────────
+function handleFileSelected(file) {
+  var ext = file.name.split('.').pop().toLowerCase();
+  if (!['epub','pdf','txt'].includes(ext)) { alert(t('unsupportedFmt')(ext)); return; }
+  pendingFile = file;
+  var saved = loadProgress(file);
+  if (saved && saved.currentChunkIndex > 0) {
+    $('resume-book-name').textContent = file.name;
+    $('resume-modal').classList.remove('hidden');
+  } else {
+    startParsing(file, 0);
+  }
+}
+
+$('btn-start-over').addEventListener('click', function() {
+  $('resume-modal').classList.add('hidden');
+  resetProgress();
+  startParsing(pendingFile, 0);
+});
+
+$('btn-resume').addEventListener('click', function() {
+  $('resume-modal').classList.add('hidden');
+  var saved = loadProgress(pendingFile);
+  var resumeIndex = saved ? saved.currentChunkIndex : 0;
+  if (saved && saved.settings) { settings = Object.assign({}, settings, saved.settings); applySettingsToSliders(); }
+  // Use cached chunks if available — skip re-parsing
+  var stored = loadStoredChunks(pendingFile);
+  if (stored && stored.length > 0) {
+    chunks = stored;
+    totalChunks = chunks.length;
+    currentFile = pendingFile;
+    currentChunkIndex = Math.min(resumeIndex, totalChunks - 1);
+    showReaderScreen();
+  } else {
+    startParsing(pendingFile, resumeIndex);
+  }
+});
+
+// ─────────────────────────────────────────
+// Parsing
+// ─────────────────────────────────────────
+async function startParsing(file, resumeIndex) {
+  currentFile = file;
+  showLoading(t('readingFile'));
+  try {
+    var ext = file.name.split('.').pop().toLowerCase();
+    var fullText = '';
+    if (ext === 'txt')       fullText = await parseTXT(file);
+    else if (ext === 'pdf')  fullText = await parsePDF(file);
+    else if (ext === 'epub') fullText = await parseEPUB(file);
+    if (!fullText || fullText.trim().length < 10) throw new Error(t('extractFail'));
+    chunks = buildChunks(fullText);
+    totalChunks = chunks.length;
+    currentChunkIndex = Math.min(resumeIndex, totalChunks - 1);
+    saveChunksToStorage(chunks, file);
+    saveProgress(currentChunkIndex);
+    hideLoading();
+    showReaderScreen();
+  } catch(err) {
+    hideLoading();
+    alert(t('fileError') + err.message);
+  }
+}
+
+function parseTXT(file) {
+  return new Promise(function(resolve, reject) {
+    var reader = new FileReader();
+    reader.onload = function(e) { resolve(e.target.result); };
+    reader.onerror = function() { reject(new Error(t('txtReadFail'))); };
+    reader.readAsText(file, 'UTF-8');
+  });
+}
+
+async function parsePDF(file) {
+  setLoadingDetail(t('pdfReading'));
+  var arrayBuffer = await file.arrayBuffer();
+  var pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  var pages = [];
+  for (var i = 1; i <= pdf.numPages; i++) {
+    setLoadingProgress(Math.floor((i / pdf.numPages) * 80));
+    setLoadingDetail(t('pdfPage')(i, pdf.numPages));
+    var page = await pdf.getPage(i);
+    var content = await page.getTextContent();
+    var lineMap = new Map();
+    content.items.forEach(function(item) {
+      var y = Math.round(item.transform[5]);
+      if (!lineMap.has(y)) lineMap.set(y, []);
+      lineMap.get(y).push(item.str);
+    });
+    var sortedYs = Array.from(lineMap.keys()).sort(function(a,b) { return b - a; });
+    var pageLines = sortedYs.map(function(y) { return lineMap.get(y).join(' ').trim(); }).filter(Boolean);
+    pages.push(pageLines.join('\n'));
+  }
+  return pages.join('\n\n');
+}
+
+async function parseEPUB(file) {
+  setLoadingDetail(t('epubDecompressing'));
+  var arrayBuffer = await file.arrayBuffer();
+  var zip = await JSZip.loadAsync(arrayBuffer);
+  var containerXml = await zip.file('META-INF/container.xml').async('string');
+  var parser = new DOMParser();
+  var containerDoc = parser.parseFromString(containerXml, 'application/xml');
+  var rootfilePath = containerDoc.querySelector('rootfile') && containerDoc.querySelector('rootfile').getAttribute('full-path');
+  if (!rootfilePath) throw new Error(t('epubOpfFail'));
+  var opfContent = await zip.file(rootfilePath).async('string');
+  var opfDoc = parser.parseFromString(opfContent, 'application/xml');
+  var opfDir = rootfilePath.includes('/') ? rootfilePath.substring(0, rootfilePath.lastIndexOf('/') + 1) : '';
+  var manifest = {};
+  opfDoc.querySelectorAll('manifest item').forEach(function(item) {
+    manifest[item.getAttribute('id')] = { href: item.getAttribute('href') };
+  });
+  var spineItems = Array.from(opfDoc.querySelectorAll('spine itemref'));
+  var textParts = [];
+  for (var i = 0; i < spineItems.length; i++) {
+    setLoadingProgress(Math.floor((i / spineItems.length) * 80));
+    var idref = spineItems[i].getAttribute('idref');
+    var mitem = manifest[idref];
+    if (!mitem) continue;
+    var filePath = opfDir + mitem.href;
+    var zFile = zip.file(filePath) || zip.file(decodeURIComponent(filePath));
+    if (!zFile) continue;
+    var html = await zFile.async('string');
+    var doc = parser.parseFromString(html, 'text/html');
+    doc.querySelectorAll('script,style,nav').forEach(function(el) { el.remove(); });
+    var body = doc.body ? (doc.body.innerText || doc.body.textContent) : '';
+    if (body.trim()) textParts.push(body.trim());
+  }
+  return textParts.join('\n\n');
+}
+
+// ─────────────────────────────────────────
+// Chunking
+// ─────────────────────────────────────────
+function buildChunks(text) {
+  var paragraphs = text.split(/\n\s*\n/)
+    .map(function(p) { return p.replace(/\n/g,' ').replace(/\s+/g,' ').trim(); })
+    .filter(function(p) { return p.length > 1; });
+  var merged = [], buffer = '';
+  paragraphs.forEach(function(p) {
+    buffer = buffer ? buffer + ' ' + p : p;
+    if (buffer.length >= 20) { merged.push(buffer); buffer = ''; }
+  });
+  if (buffer) merged.push(buffer);
+  return merged;
+}
+
+// ─────────────────────────────────────────
+// Reader screen
+// ─────────────────────────────────────────
+function showReaderScreen() {
+  $('home-screen').classList.add('hidden');
+  $('reader-screen').classList.remove('hidden');
+  $('reader-screen').classList.add('flex');
+  $('reader-title').textContent = currentFile.name;
+  renderChunks();
+  updateProgressUI();
+}
+
+function renderChunks() {
+  var scroll = $('reader-scroll');
+  scroll.innerHTML = '';
+  chunks.forEach(function(text, i) {
+    var el = document.createElement('div');
+    el.id = 'chunk-' + i;
+    el.className = i === currentChunkIndex ? 'chunk-active' : 'chunk-inactive';
+    el.textContent = text;
+    scroll.appendChild(el);
+  });
+}
+
+function highlightChunk(index) {
+  var old = document.querySelector('.chunk-active');
+  if (old) old.className = 'chunk-inactive';
+  var el = $('chunk-' + index);
+  if (el) { el.className = 'chunk-active'; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+}
+
+function updateProgressUI() {
+  if (!totalChunks) return;
+  var pct = Math.floor((currentChunkIndex / totalChunks) * 100);
+  $('progress-bar').style.width = pct + '%';
+  $('reader-progress-text').textContent = t('progressText')(currentChunkIndex + 1, totalChunks, pct);
+}
+
+$('btn-back').addEventListener('click', function() {
+  stopTTS(); releaseWakeLock();
+  $('reader-screen').classList.add('hidden');
+  $('reader-screen').classList.remove('flex');
+  $('home-screen').classList.remove('hidden');
+  renderRecentBooks();
+});
+
+// ─────────────────────────────────────────
+// TTS core
+// ─────────────────────────────────────────
+function playChunk(index) {
+  window.speechSynthesis.cancel();
+  currentChunkIndex = index;
+  if (index >= totalChunks) {
+    isPlaying = false; updatePlayIcon();
+    alert(t('finishedBook')); resetProgress(); return;
+  }
+  highlightChunk(index); updateProgressUI(); saveProgress(index);
+  var utterance = new SpeechSynthesisUtterance(chunks[index]);
+  utterance.rate = settings.rate;
+  utterance.pitch = settings.pitch;
+  var voice = getSelectedVoice();
+  if (voice) utterance.voice = voice;
+  else if (settings.lang) utterance.lang = settings.lang;
+  utterance.onend = function() { if (isPlaying) playChunk(currentChunkIndex + 1); };
+  utterance.onerror = function(e) {
+    if (e.error === 'interrupted' || e.error === 'canceled') return;
+    if (isPlaying) setTimeout(function() { playChunk(currentChunkIndex); }, 500);
+  };
+  currentUtterance = utterance;
+  window.speechSynthesis.speak(utterance);
+}
+
+function stopTTS() { isPlaying = false; window.speechSynthesis.cancel(); updatePlayIcon(); }
+function getSelectedVoice() {
+  var uri = $('voice-select').value;
+  for (var i = 0; i < voices.length; i++) { if (voices[i].voiceURI === uri) return voices[i]; }
+  return null;
+}
+
+$('btn-play-pause').addEventListener('click', function() {
+  if (isPlaying) {
+    isPlaying = false; window.speechSynthesis.pause(); updatePlayIcon(); releaseWakeLock();
+  } else {
+    isPlaying = true; updatePlayIcon(); requestWakeLock();
+    if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+    else playChunk(currentChunkIndex);
+  }
+});
+$('btn-forward').addEventListener('click', function() {
+  var next = Math.min(currentChunkIndex + 1, totalChunks - 1);
+  if (isPlaying) playChunk(next);
+  else { currentChunkIndex = next; highlightChunk(next); updateProgressUI(); saveProgress(next); }
+});
+$('btn-backward').addEventListener('click', function() {
+  var prev = Math.max(currentChunkIndex - 1, 0);
+  if (isPlaying) playChunk(prev);
+  else { currentChunkIndex = prev; highlightChunk(prev); updateProgressUI(); saveProgress(prev); }
+});
+function updatePlayIcon() { $('play-icon').textContent = isPlaying ? '⏸' : '▶'; }
+
+// Chrome Android TTS watchdog
+setInterval(function() {
+  if (isPlaying && !window.speechSynthesis.speaking && !window.speechSynthesis.paused) playChunk(currentChunkIndex);
+}, 10000);
+
+// ─────────────────────────────────────────
+// Voices
+// ─────────────────────────────────────────
+function populateVoices() {
+  voices = window.speechSynthesis.getVoices();
+  var sel = $('voice-select');
+  sel.innerHTML = '';
+  if (voices.length === 0) { sel.innerHTML = '<option value="">' + t('noVoice') + '</option>'; return; }
+  var sorted = voices.slice().sort(function(a, b) {
+    var aVi = a.lang.startsWith('vi') ? 0 : 1, bVi = b.lang.startsWith('vi') ? 0 : 1;
+    if (aVi !== bVi) return aVi - bVi;
+    return a.lang.localeCompare(b.lang);
+  });
+  sorted.forEach(function(v) {
+    var opt = document.createElement('option');
+    opt.value = v.voiceURI; opt.textContent = v.name + ' (' + v.lang + ')';
+    if (v.voiceURI === settings.voiceURI) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  if (!settings.voiceURI) {
+    var preferred = sorted.find(function(v) { return v.lang.startsWith('vi'); }) || sorted[0];
+    if (preferred) { sel.value = preferred.voiceURI; settings.voiceURI = preferred.voiceURI; settings.lang = preferred.lang; }
+  }
+}
+window.speechSynthesis.onvoiceschanged = populateVoices;
+populateVoices();
+
+// ─────────────────────────────────────────
+// Settings modal
+// ─────────────────────────────────────────
+$('btn-settings').addEventListener('click', function() { populateVoices(); $('settings-modal').classList.remove('hidden'); });
+$('btn-close-settings').addEventListener('click', function() { $('settings-modal').classList.add('hidden'); });
+$('settings-modal').addEventListener('click', function(e) { if (e.target === $('settings-modal')) $('settings-modal').classList.add('hidden'); });
+$('rate-slider').addEventListener('input', function(e) { $('rate-display').textContent = parseFloat(e.target.value).toFixed(1) + '×'; });
+$('pitch-slider').addEventListener('input', function(e) { $('pitch-display').textContent = parseFloat(e.target.value).toFixed(1); });
+$('btn-apply-settings').addEventListener('click', function() {
+  var voice = voices.find(function(v) { return v.voiceURI === $('voice-select').value; });
+  settings.voiceURI = $('voice-select').value;
+  settings.lang     = voice ? voice.lang : '';
+  settings.rate     = parseFloat($('rate-slider').value);
+  settings.pitch    = parseFloat($('pitch-slider').value);
+  $('settings-modal').classList.add('hidden');
+  if (isPlaying) { window.speechSynthesis.cancel(); playChunk(currentChunkIndex); }
+  saveProgress(currentChunkIndex);
+});
+function applySettingsToSliders() {
+  $('rate-slider').value = settings.rate;
+  $('rate-display').textContent = settings.rate.toFixed(1) + '×';
+  $('pitch-slider').value = settings.pitch;
+  $('pitch-display').textContent = settings.pitch.toFixed(1);
+}
+
+// ─────────────────────────────────────────
+// Wake Lock API
+// ─────────────────────────────────────────
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', function() { wakeLock = null; });
+    }
+  } catch(err) { console.warn('WakeLock:', err.name, err.message); }
+}
+function releaseWakeLock() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible' && isPlaying && !wakeLock) requestWakeLock();
+});
+
+// ─────────────────────────────────────────
+// Fake Lock
+// ─────────────────────────────────────────
+$('btn-fake-lock').addEventListener('click', function() {
+  $('lock-book-name').textContent = currentFile ? currentFile.name : '';
+  $('fake-lock').classList.remove('hidden');
+  updateLockClock();
+  lockClockInterval = setInterval(updateLockClock, 1000);
+});
+function updateLockClock() {
+  var now = new Date();
+  var locale = currentLang === 'vi' ? 'vi-VN' : 'en-US';
+  $('lock-time').textContent = now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  $('lock-date').textContent = now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' });
+}
+function closeFakeLock() { $('fake-lock').classList.add('hidden'); clearInterval(lockClockInterval); }
+
+(function() {
+  var thumb = $('slide-thumb'), track = $('slide-track');
+  var dragging = false, startX = 0, currentX = 0;
+  function onStart(e) {
+    dragging = true;
+    startX = e.touches ? e.touches[0].clientX : e.clientX;
+    currentX = parseInt(thumb.style.left || '4', 10);
+    e.preventDefault();
+  }
+  function onMove(e) {
+    if (!dragging) return;
+    var cx = e.touches ? e.touches[0].clientX : e.clientX;
+    var maxLeft = track.getBoundingClientRect().width - 56;
+    var newLeft = Math.min(Math.max(4, currentX + cx - startX), maxLeft);
+    thumb.style.left = newLeft + 'px';
+    if (newLeft >= maxLeft * 0.8) { closeFakeLock(); dragging = false; thumb.style.left = '4px'; }
+  }
+  function onEnd() {
+    if (!dragging) return;
+    dragging = false;
+    thumb.style.transition = 'left 0.3s ease';
+    thumb.style.left = '4px';
+    setTimeout(function() { thumb.style.transition = ''; }, 300);
+  }
+  thumb.addEventListener('mousedown', onStart);
+  thumb.addEventListener('touchstart', onStart, { passive: false });
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('touchmove', onMove, { passive: false });
+  document.addEventListener('mouseup', onEnd);
+  document.addEventListener('touchend', onEnd);
+})();
+
+// ─────────────────────────────────────────
+// Loading helpers
+// ─────────────────────────────────────────
+function showLoading(msg) {
+  $('loading-detail').textContent = msg || '';
+  $('loading-bar').style.width = '5%';
+  $('loading-screen').classList.remove('hidden');
+}
+function hideLoading() { $('loading-screen').classList.add('hidden'); $('loading-bar').style.width = '0%'; }
+function setLoadingDetail(msg) { $('loading-detail').textContent = msg; }
+function setLoadingProgress(pct) { $('loading-bar').style.width = pct + '%'; }
+
+// ─────────────────────────────────────────
+// Init
+// ─────────────────────────────────────────
+applyLang();
+applySettingsToSliders();
+</script>
+</body>
+</html>
